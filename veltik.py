@@ -1,3 +1,25 @@
+import os, subprocess, sys, time
+
+# --- Vigilante (solo Mac, app instalada): lanza la app real y, si se cierra sola, muestra por qué ---
+if getattr(sys, "frozen", False) and sys.platform == "darwin" and not os.environ.get("VELTIK_HIJO"):
+    _carpeta = os.path.expanduser("~/Library/Application Support/VeltikDatos")
+    os.makedirs(_carpeta, exist_ok=True)
+    _ruta = os.path.join(_carpeta, "arranque.log")
+    _t0 = time.time()
+    with open(_ruta, "w") as _f:
+        _p = subprocess.run([sys.executable] + sys.argv[1:], stdout=_f, stderr=subprocess.STDOUT,
+                            env=dict(os.environ, VELTIK_HIJO="1"))
+    if _p.returncode != 0 or time.time() - _t0 < 8:
+        try:
+            _txt = open(_ruta, errors="replace").read()[-900:]
+        except OSError:
+            _txt = ""
+        _txt = _txt.replace("\\", "/").replace('"', "'")
+        subprocess.run(["osascript", "-e",
+            'display dialog "Veltik se cerro (codigo %s, %.1f s).\n\n%s" buttons {"OK"} with icon stop'
+            % (_p.returncode, time.time() - _t0, _txt)])
+    sys.exit(_p.returncode)
+
 import json, os, re, subprocess, sys
 from urllib.parse import quote_plus
 
@@ -316,40 +338,6 @@ class Progreso(QWidget):
         if 0 < self.v < 100:
             p.fillRect(0, 0, int(self.width() * self.v / 100), 3, QColor(ROJO))
 
-class Intro(QWidget):
-    def __init__(self, al_terminar):
-        super().__init__(None, Qt.SplashScreen | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.resize(360, 240)
-        self.move(QApplication.primaryScreen().geometry().center() - self.rect().center())
-        self.t = 0.0
-        self.anim = animar(self, 900 if LIGERO else 1400, self.poner, QEasingCurve.Linear)
-        self.anim.finished.connect(lambda: (al_terminar(), self.close()))
-        ir(self.anim, 0, 1)
-
-    def poner(self, v):
-        self.t = v
-        self.setWindowOpacity(min(1.0, v * 5, (1 - v) * 6))
-        self.update()
-
-    def paintEvent(self, e):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#09090b"))
-        p.drawRoundedRect(self.rect(), 24, 24)
-        d = min(1.0, self.t * 1.8)
-        a, b, c = QPointF(140, 60), QPointF(180, 135), QPointF(220, 60)
-        p.setPen(QPen(QColor(ROJO), 14, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        v = QPainterPath(a)
-        v.lineTo(a + (b - a) * min(1.0, d * 2))
-        if d > 0.5:
-            v.lineTo(b + (c - b) * (d * 2 - 1))
-        p.drawPath(v)
-        p.setPen(QColor(255, 255, 255, int(255 * d)))
-        p.setFont(QFont(FUENTE, 20, QFont.DemiBold))
-        p.drawText(QRectF(0, 160 + 15 * (1 - d), 360, 40), Qt.AlignCenter, "Veltik")
-
 def a_url(texto):
     t = texto.strip()
     if "://" in t:
@@ -437,6 +425,8 @@ class Navegador(QMainWindow):
         if not LIGERO:
             self.setWindowOpacity(0)
         self.show()
+        self.raise_()
+        self.activateWindow()
         if WIN:
             si = ctypes.c_int(0 if AJUSTES["claro"] else 1)
             ctypes.windll.dwmapi.DwmSetWindowAttribute(
@@ -528,7 +518,9 @@ class Navegador(QMainWindow):
         self.paginas.addWidget(v)
         i = self.tabs.addTab("Nueva pestaña")
         self.tabs.setTabData(i, v)
-        self.tabs.setTabButton(i, QTabBar.RightSide, Cerrar(lambda: self.cerrar(indice())))
+        boton_cerrar = Cerrar(lambda: self.cerrar(indice()))
+        v.boton_cerrar = boton_cerrar  # referencia viva: si no, Python lo libera y Qt se cae
+        self.tabs.setTabButton(i, QTabBar.RightSide, boton_cerrar)
 
         def indice():
             return next((n for n in range(self.tabs.count()) if self.tabs.tabData(n) is v), -1)
@@ -638,8 +630,7 @@ def principal():
             break
     ventana = Navegador()
     ventana.aplicar()
-    intro = Intro(ventana.mostrar)
-    intro.show()
+    ventana.mostrar()
     sys.exit(app.exec() if QT6 else app.exec_())
 
 
