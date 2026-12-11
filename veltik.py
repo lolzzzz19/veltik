@@ -51,7 +51,7 @@ try:
         QHBoxLayout, QVBoxLayout, QAbstractButton, QLineEdit, QFileDialog, QCompleter,
         QMenu, QMessageBox)
     from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
-    from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings
+    from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings, QWebEngineUrlRequestInterceptor
     from PySide6.QtWebEngineWidgets import QWebEngineView
     QT6 = True
 except ImportError:
@@ -63,6 +63,7 @@ except ImportError:
             QMenu, QMessageBox, QShortcut)
         from PySide2.QtNetwork import QNetworkAccessManager, QNetworkRequest
         from PySide2.QtWebEngineWidgets import QWebEngineProfile, QWebEnginePage, QWebEngineSettings, QWebEngineView
+        from PySide2.QtWebEngineCore import QWebEngineUrlRequestInterceptor
         QT6 = False
     except ImportError:
         import traceback
@@ -107,11 +108,43 @@ BUSCADORES = {
     "Bing": ("https://www.bing.com", "https://www.bing.com/search?q="),
     "DuckDuckGo": ("https://duckduckgo.com", "https://duckduckgo.com/?q="),
 }
-AJUSTES = {"claro": False, "buscador": "Google"}
+AJUSTES = {"claro": False, "buscador": "Google", "anuncios": True}
 CLARO = {"#09090b": "#e4e4e7", "#121214": "#ededf0", "#18181b": "#ffffff", "#27272a": "#f4f4f5",
          "#3f3f46": "#d4d4d8", "#e4e4e7": "#27272a", "#fafafa": "#18181b", "#eee": "#18181b",
          "#ddd": "#27272a", "#fff": "#18181b", "#aaa": "#52525b", "#8b8b94": "#52525b",
          "#a1a1aa": "#52525b"}
+
+ANUNCIOS = set("""
+doubleclick.net googlesyndication.com googleadservices.com adservice.google.com 2mdn.net google-analytics.com
+adnxs.com adsrvr.org advertising.com amazon-adsystem.com criteo.com criteo.net outbrain.com taboola.com
+rubiconproject.com pubmatic.com openx.net casalemedia.com moatads.com scorecardresearch.com quantserve.com
+adform.net smartadserver.com media.net yieldmo.com bidswitch.net 33across.com sharethrough.com teads.tv
+adsafeprotected.com doubleverify.com zedo.com popads.net propellerads.com exoclick.com juicyads.com
+trafficjunky.com adsterra.com revcontent.com mgid.com adcolony.com applovin.com unityads.unity3d.com
+ads.yahoo.com adtechus.com serving-sys.com bluekai.com krxd.net lijit.com indexww.com triplelift.com
+gumgum.com adition.com richaudience.com onetag-sys.com connatix.com vidazoo.com adinplay.com
+ad-delivery.net ay.delivery a-ads.com adskeeper.com popcash.net hilltopads.net clickadu.com
+admaven.com ad.gt adscale.de adhigh.net admixer.net yandexadexchange.net an.yandex.ru mc.yandex.ru
+pagead2.googlesyndication.com tpc.googlesyndication.com securepubads.g.doubleclick.net
+rlcdn.com demdex.net everesttech.net tapad.com bidr.io mathtag.com contextweb.com sovrn.com
+""".split())
+
+def es_anuncio(host):
+    while host:
+        if host in ANUNCIOS:
+            return True
+        host = host.partition(".")[2]
+    return False
+
+class Bloqueador(QWebEngineUrlRequestInterceptor):
+    def __init__(self, padre=None):
+        super().__init__(padre)
+        self.cuenta = 0
+
+    def interceptRequest(self, info):
+        if AJUSTES["anuncios"] and es_anuncio(info.requestUrl().host().lower()):
+            info.block(True)
+            self.cuenta += 1
 
 def c(color):
     return CLARO.get(color, color) if AJUSTES["claro"] else color
@@ -367,6 +400,8 @@ class Navegador(QMainWindow):
         self.perfil.settings().setAttribute(QWebEngineSettings.FullScreenSupportEnabled, True)
         self.perfil.settings().setAttribute(QWebEngineSettings.ScrollAnimatorEnabled, not LIGERO)
         self.perfil.downloadRequested.connect(self.descargar)
+        self.bloqueador = Bloqueador(self)
+        self.perfil.setUrlRequestInterceptor(self.bloqueador)
 
         self.tabs = QTabBar(documentMode=True, tabsClosable=False, movable=True,
                             expanding=False, elideMode=Qt.ElideRight)
@@ -450,6 +485,10 @@ class Navegador(QMainWindow):
             a.setCheckable(True)
             a.setChecked(nombre == AJUSTES["buscador"])
             a.triggered.connect(lambda _, n=nombre: self.guardar("buscador", n))
+        adb = m.addAction(f"Bloquear anuncios ({self.bloqueador.cuenta} bloqueados)")
+        adb.setCheckable(True)
+        adb.setChecked(AJUSTES["anuncios"])
+        adb.triggered.connect(lambda si: (self.guardar("anuncios", si), self.vista().reload()))
         m.addSeparator()
         m.addAction("Borrar cookies y caché", self.limpiar)
         m.addAction("Desinstalar Veltik", self.desinstalar)
