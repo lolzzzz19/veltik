@@ -6,6 +6,21 @@ WIN = sys.platform == "win32"
 if WIN:
     import ctypes
 
+def _fatal(txt):
+    """Si Veltik no puede arrancar: guarda el error y lo muestra en un cartel."""
+    try:
+        base = os.path.expanduser("~/Library/Application Support") if MAC else os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
+        d = os.path.join(base, "VeltikDatos")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "error.log"), "a", encoding="utf-8") as f:
+            f.write(txt + "\n")
+    except OSError:
+        pass
+    if MAC:
+        msg = txt[-700:].replace("\\", "/").replace('"', "'")
+        subprocess.run(["osascript", "-e",
+            'display dialog "Veltik no pudo iniciar:\n\n' + msg + '" buttons {"OK"} with icon stop'])
+
 # Qt6 (PySide6) en Macs modernas; Qt5 (PySide2) en Macs viejas (macOS 10.13 a 10.15, Core 2 Duo)
 try:
     from PySide6.QtCore import QUrl, Qt, QVariantAnimation, QEasingCurve, QTimer, QRectF, QPointF, QStringListModel
@@ -18,14 +33,19 @@ try:
     from PySide6.QtWebEngineWidgets import QWebEngineView
     QT6 = True
 except ImportError:
-    from PySide2.QtCore import QUrl, Qt, QVariantAnimation, QEasingCurve, QTimer, QRectF, QPointF, QStringListModel
-    from PySide2.QtGui import QKeySequence, QIcon, QPainter, QPainterPath, QPen, QColor, QFont
-    from PySide2.QtWidgets import (QApplication, QMainWindow, QTabBar, QStackedWidget, QWidget,
-        QHBoxLayout, QVBoxLayout, QAbstractButton, QLineEdit, QFileDialog, QCompleter,
-        QMenu, QMessageBox, QShortcut)
-    from PySide2.QtNetwork import QNetworkAccessManager, QNetworkRequest
-    from PySide2.QtWebEngineWidgets import QWebEngineProfile, QWebEnginePage, QWebEngineSettings, QWebEngineView
-    QT6 = False
+    try:
+        from PySide2.QtCore import QUrl, Qt, QVariantAnimation, QEasingCurve, QTimer, QRectF, QPointF, QStringListModel
+        from PySide2.QtGui import QKeySequence, QIcon, QPainter, QPainterPath, QPen, QColor, QFont
+        from PySide2.QtWidgets import (QApplication, QMainWindow, QTabBar, QStackedWidget, QWidget,
+            QHBoxLayout, QVBoxLayout, QAbstractButton, QLineEdit, QFileDialog, QCompleter,
+            QMenu, QMessageBox, QShortcut)
+        from PySide2.QtNetwork import QNetworkAccessManager, QNetworkRequest
+        from PySide2.QtWebEngineWidgets import QWebEngineProfile, QWebEnginePage, QWebEngineSettings, QWebEngineView
+        QT6 = False
+    except ImportError:
+        import traceback
+        _fatal(traceback.format_exc())
+        sys.exit(1)
 
 # --- Modo ligero: se activa solo en equipos de 2 núcleos o menos (Core 2 Duo) ---
 LIGERO = (os.cpu_count() or 2) <= 2
@@ -595,7 +615,7 @@ class Navegador(QMainWindow):
         self.progreso.setVisible(not si)
         self.showFullScreen() if si else self.showNormal()
 
-if __name__ == "__main__":
+def principal():
     if not QT6:
         QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
         QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
@@ -621,3 +641,17 @@ if __name__ == "__main__":
     intro = Intro(ventana.mostrar)
     intro.show()
     sys.exit(app.exec() if QT6 else app.exec_())
+
+
+if __name__ == "__main__":
+    import faulthandler, traceback
+    try:
+        os.makedirs(DATOS, exist_ok=True)
+        faulthandler.enable(open(os.path.join(DATOS, "error.log"), "a"))
+    except OSError:
+        pass
+    try:
+        principal()
+    except Exception:
+        _fatal(traceback.format_exc())
+        sys.exit(1)
