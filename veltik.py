@@ -20,7 +20,7 @@ if getattr(sys, "frozen", False) and sys.platform == "darwin" and not os.environ
             % (_p.returncode, time.time() - _t0, _txt)])
     sys.exit(_p.returncode)
 
-import json, os, re, subprocess, sys
+import json, math, os, re, shutil, subprocess, sys, uuid
 from urllib.parse import quote_plus
 
 MAC = sys.platform == "darwin"
@@ -49,7 +49,7 @@ try:
     from PySide6.QtGui import QKeySequence, QShortcut, QIcon, QPainter, QPainterPath, QPen, QColor, QFont
     from PySide6.QtWidgets import (QApplication, QMainWindow, QTabBar, QStackedWidget, QWidget,
         QHBoxLayout, QVBoxLayout, QAbstractButton, QLineEdit, QFileDialog, QCompleter,
-        QMenu, QMessageBox)
+        QMenu, QMessageBox, QToolBar, QToolButton, QInputDialog)
     from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
     from PySide6.QtWebEngineCore import QWebEngineProfile, QWebEnginePage, QWebEngineSettings, QWebEngineUrlRequestInterceptor
     from PySide6.QtWebEngineWidgets import QWebEngineView
@@ -60,7 +60,7 @@ except ImportError:
         from PySide2.QtGui import QKeySequence, QIcon, QPainter, QPainterPath, QPen, QColor, QFont
         from PySide2.QtWidgets import (QApplication, QMainWindow, QTabBar, QStackedWidget, QWidget,
             QHBoxLayout, QVBoxLayout, QAbstractButton, QLineEdit, QFileDialog, QCompleter,
-            QMenu, QMessageBox, QShortcut)
+            QMenu, QMessageBox, QShortcut, QToolBar, QToolButton, QInputDialog)
         from PySide2.QtNetwork import QNetworkAccessManager, QNetworkRequest
         from PySide2.QtWebEngineWidgets import QWebEngineProfile, QWebEnginePage, QWebEngineSettings, QWebEngineView
         from PySide2.QtWebEngineCore import QWebEngineUrlRequestInterceptor
@@ -88,6 +88,7 @@ FUENTE = "Helvetica Neue" if MAC else "Segoe UI"
 
 INICIO = "https://veltik.dpdns.org"
 GOOGLE = "https://www.google.com"
+JUEGOS = "https://velticplay.netlify.app/"
 BASE = os.path.expanduser("~/Library/Application Support") if MAC else os.environ.get("LOCALAPPDATA", os.path.expanduser("~"))
 DATOS = os.path.join(BASE, "VeltikDatos")
 ROJO = "#E11D48"
@@ -100,6 +101,9 @@ QTabBar::tab{background:transparent;color:#8b8b94;width:180px;height:30px;paddin
 QTabBar::tab:hover{background:#18181b;color:#e4e4e7}
 QTabBar::tab:selected{background:#27272a;color:#fff;border:1px solid #3f3f46}
 QStatusBar{background:#18181b;color:#aaa}
+#marcadores{background:#18181b;border:0;padding:0 12px 6px 12px;spacing:4px}
+#marcadores QToolButton{background:transparent;color:#e4e4e7;border:0;border-radius:8px;padding:4px 10px;font:12px 'Segoe UI'}
+#marcadores QToolButton:hover{background:#27272a}
 """
 
 BUSCADORES = {
@@ -108,7 +112,37 @@ BUSCADORES = {
     "Bing": ("https://www.bing.com", "https://www.bing.com/search?q="),
     "DuckDuckGo": ("https://duckduckgo.com", "https://duckduckgo.com/?q="),
 }
-AJUSTES = {"claro": False, "buscador": "Google", "anuncios": True}
+AJUSTES = {"claro": False, "buscador": "Google", "anuncios": True,
+           "perfil": "Principal", "perfiles": {"Principal": "principal"}, "borrar": []}
+MENU = ("QMenu{background:#18181b;color:#eee;border:1px solid #3f3f46;padding:6px}"
+        "QMenu::item{padding:8px 28px}QMenu::item:selected{background:#E11D48;color:white}")
+
+# --- Perfiles: cada uno tiene sus propias cookies, sesiones, caché y marcadores ---
+def rutas_perfil(ident):
+    if ident == "principal":  # el perfil de siempre: conserva los datos que ya existían
+        return os.path.join(DATOS, "perfil"), os.path.join(DATOS, "cache"), "veltik"
+    base = os.path.join(DATOS, "perfiles", ident)
+    return os.path.join(base, "datos"), os.path.join(base, "cache"), "veltik-" + ident
+
+def id_perfil():
+    return AJUSTES["perfiles"][AJUSTES["perfil"]]
+
+MARCADORES = {}
+
+def cargar_marcadores():
+    try:
+        with open(os.path.join(DATOS, "marcadores.json"), encoding="utf-8") as f:
+            MARCADORES.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+
+def guardar_marcadores():
+    os.makedirs(DATOS, exist_ok=True)
+    with open(os.path.join(DATOS, "marcadores.json"), "w", encoding="utf-8") as f:
+        json.dump(MARCADORES, f, ensure_ascii=False)
+
+def mis_marcadores():
+    return MARCADORES.setdefault(id_perfil(), [])
 CLARO = {"#09090b": "#e4e4e7", "#121214": "#ededf0", "#18181b": "#ffffff", "#27272a": "#f4f4f5",
          "#3f3f46": "#d4d4d8", "#e4e4e7": "#27272a", "#fafafa": "#18181b", "#eee": "#18181b",
          "#ddd": "#27272a", "#fff": "#18181b", "#aaa": "#52525b", "#8b8b94": "#52525b",
@@ -169,6 +203,7 @@ ICONOS = {
     "atras": "M14 5 L7 12 L14 19", "adelante": "M10 5 L17 12 L10 19",
     "inicio": "M4 11 L12 4 L20 11 M6 10 V20 H18 V10", "mas": "M12 5 V19 M5 12 H19",
     "parar": "M6 6 L18 18 M18 6 L6 18",
+    "descargas": "M12 4 V15 M7 10 L12 15 L17 10 M5 20 H19",
 }
 
 def trazo(nombre):
@@ -183,6 +218,13 @@ def trazo(nombre):
         p.addEllipse(QPointF(12, 12), 7, 7)
         for dx, dy in ((0, 1), (1, 0), (0, -1), (-1, 0), (.7, .7), (-.7, .7), (.7, -.7), (-.7, -.7)):
             p.moveTo(12 + 7 * dx, 12 + 7 * dy); p.lineTo(12 + 10 * dx, 12 + 10 * dy)
+        return p
+    if nombre == "estrella":
+        for k in range(11):
+            r = 9.5 if k % 2 == 0 else 4
+            a = math.radians(-90 + 36 * k)
+            punto = QPointF(12 + r * math.cos(a), 12.6 + r * math.sin(a))
+            p.moveTo(punto) if k == 0 else p.lineTo(punto)
         return p
     if nombre == "joystick":
         p.addEllipse(8, 2.5, 8, 8)
@@ -237,9 +279,33 @@ class Boton(QAbstractButton):
         p.scale(k * 0.85, k * 0.85)
         p.rotate(self.giro)
         p.translate(-12, -12)
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(c("#e4e4e7")), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        lleno = getattr(self, "lleno", False)
+        p.setBrush(QColor(ROJO) if lleno else Qt.NoBrush)
+        p.setPen(QPen(QColor(ROJO if lleno else c("#e4e4e7")), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawPath(trazo(self.icono))
+        if getattr(self, "punto", False):
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(ROJO))
+            p.drawEllipse(QPointF(20, 4), 3.5, 3.5)
+
+class BotonPerfil(Boton):
+    """Círculo con la inicial del perfil activo."""
+    def paintEvent(self, e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, int(22 * self.h)) if AJUSTES["claro"] else QColor(255, 255, 255, int(28 * self.h)))
+        p.drawEllipse(self.rect())
+        k = 0.85 if self.isDown() else 1 + 0.08 * self.h
+        circulo = QRectF(18 - 12 * k, 18 - 12 * k, 24 * k, 24 * k)
+        p.setBrush(QColor(ROJO))
+        p.drawEllipse(circulo)
+        letra = QFont(FUENTE)
+        letra.setPixelSize(12)
+        letra.setBold(True)
+        p.setFont(letra)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(circulo, Qt.AlignCenter, AJUSTES["perfil"][:1].upper())
 
 class Cerrar(Boton):
     def __init__(self, accion):
@@ -394,14 +460,9 @@ class Navegador(QMainWindow):
         super().__init__()
         self.setWindowTitle("Veltik")
         self.resize(1200, 760)
-        self.perfil = QWebEngineProfile("veltik", QApplication.instance())
-        self.perfil.setPersistentStoragePath(os.path.join(DATOS, "perfil"))
-        self.perfil.setCachePath(os.path.join(DATOS, "cache"))
-        self.perfil.settings().setAttribute(QWebEngineSettings.FullScreenSupportEnabled, True)
-        self.perfil.settings().setAttribute(QWebEngineSettings.ScrollAnimatorEnabled, not LIGERO)
-        self.perfil.downloadRequested.connect(self.descargar)
         self.bloqueador = Bloqueador(self)
-        self.perfil.setUrlRequestInterceptor(self.bloqueador)
+        self.perfiles_qt = {}  # se guardan vivos: borrar un perfil con páginas abiertas cierra la app
+        self.perfil = self.perfil_qt(id_perfil())
 
         self.tabs = QTabBar(documentMode=True, tabsClosable=False, movable=True,
                             expanding=False, elideMode=Qt.ElideRight)
@@ -420,14 +481,26 @@ class Navegador(QMainWindow):
         nav.addWidget(Boton("adelante", "Adelante", lambda: self.vista().forward()))
         self.recarga = Boton("recargar", "Recargar (F5)", self.recargar)
         nav.addWidget(self.recarga)
-        nav.addWidget(Boton("joystick", "Juegos en Veltik", lambda: self.vista().load(QUrl(INICIO))))
+        nav.addWidget(Boton("joystick", "Juegos en Veltik", lambda: self.vista().load(QUrl(JUEGOS))))
         self.direccion = Direccion()
         self.direccion.returnPressed.connect(self.navegar)
         self.direccion.lista.activated[str].connect(
             lambda t: (self.vista().load(a_url(t)), self.vista().setFocus()))
         nav.addWidget(self.direccion)
+        self.estrella = Boton("estrella", "Agregar a marcadores (⌘D)", self.alternar_marcador)
+        nav.addWidget(self.estrella)
+        self.descargas = []
+        self.boton_descargas = Boton("descargas", "Descargas (⌥⌘L)", self.menu_descargas)
+        nav.addWidget(self.boton_descargas)
+        self.boton_perfil = BotonPerfil("mas", "Perfiles", self.menu_perfiles)
+        nav.addWidget(self.boton_perfil)
         self.engranaje = Boton("engranaje", "Ajustes", self.ajustes)
         nav.addWidget(self.engranaje)
+
+        self.marcadores = QToolBar(objectName="marcadores")
+        self.marcadores.setMovable(False)
+        self.marcadores.setFloatable(False)
+        self.marcadores.setToolButtonStyle(Qt.ToolButtonTextOnly)
 
         self.progreso = Progreso()
         self.paginas = QStackedWidget()
@@ -435,7 +508,7 @@ class Navegador(QMainWindow):
         col = QVBoxLayout(centro)
         col.setContentsMargins(0, 0, 0, 0)
         col.setSpacing(0)
-        for w in (self.arriba, self.barra, self.progreso, self.paginas):
+        for w in (self.arriba, self.barra, self.marcadores, self.progreso, self.paginas):
             col.addWidget(w)
         self.setCentralWidget(centro)
 
@@ -443,6 +516,8 @@ class Navegador(QMainWindow):
             "Ctrl+T": lambda: self.nueva(BUSCADORES[AJUSTES["buscador"]][0]),
             "Ctrl+W": lambda: self.cerrar(self.tabs.currentIndex()),
             "Ctrl+L": lambda: self.direccion.setFocus(),
+            "Ctrl+D": lambda: self.alternar_marcador(),
+            "Ctrl+Alt+L": lambda: self.menu_descargas(),
             "F5": lambda: self.vista().reload(),
             "Ctrl+R": lambda: self.vista().reload(),
             "Ctrl+[": lambda: self.vista().back(),
@@ -454,7 +529,149 @@ class Navegador(QMainWindow):
             QShortcut(QKeySequence(tecla), self, activated=accion)
 
         self.aparecer = animar(self, 350, self.setWindowOpacity)
-        self.nueva(INICIO)
+        self.refrescar_perfil()
+        self.nueva(GOOGLE)
+
+    # --- Perfiles ---
+    def perfil_qt(self, ident):
+        if ident not in self.perfiles_qt:
+            datos, cache, clave = rutas_perfil(ident)
+            pf = QWebEngineProfile(clave, QApplication.instance())
+            pf.setPersistentStoragePath(datos)
+            pf.setCachePath(cache)
+            pf.settings().setAttribute(QWebEngineSettings.FullScreenSupportEnabled, True)
+            pf.settings().setAttribute(QWebEngineSettings.ScrollAnimatorEnabled, not LIGERO)
+            pf.downloadRequested.connect(self.descargar)
+            pf.setUrlRequestInterceptor(self.bloqueador)
+            self.perfiles_qt[ident] = pf
+        return self.perfiles_qt[ident]
+
+    def refrescar_perfil(self):
+        nombre = AJUSTES["perfil"]
+        self.setWindowTitle("Veltik" if nombre == "Principal" else f"Veltik — {nombre}")
+        self.boton_perfil.setToolTip(f"Perfil: {nombre}")
+        self.boton_perfil.update()
+        self.pintar_marcadores()
+
+    def menu_perfiles(self):
+        m = QMenu(self)
+        m.setStyleSheet(pintar(MENU))
+        for nombre in AJUSTES["perfiles"]:
+            a = m.addAction(nombre)
+            a.setCheckable(True)
+            a.setChecked(nombre == AJUSTES["perfil"])
+            a.triggered.connect(lambda _, n=nombre: self.cambiar_perfil(n))
+        m.addSeparator()
+        m.addAction("Nuevo perfil…", self.nuevo_perfil)
+        if AJUSTES["perfil"] != "Principal":
+            m.addAction("Renombrar este perfil…", self.renombrar_perfil)
+            m.addAction(f"Eliminar perfil «{AJUSTES['perfil']}»", self.eliminar_perfil)
+        (m.exec if QT6 else m.exec_)(self.boton_perfil.mapToGlobal(self.boton_perfil.rect().bottomLeft()))
+
+    def pedir_nombre(self, titulo, actual=""):
+        nombre, ok = QInputDialog.getText(self, titulo, "Nombre del perfil:", QLineEdit.Normal, actual)
+        nombre = nombre.strip()[:30]
+        if not ok or not nombre or nombre == actual:
+            return None
+        if nombre.lower() in (n.lower() for n in AJUSTES["perfiles"]):
+            QMessageBox.information(self, "Veltik", "Ya existe un perfil con ese nombre.")
+            return None
+        return nombre
+
+    def nuevo_perfil(self):
+        nombre = self.pedir_nombre("Nuevo perfil")
+        if nombre:
+            AJUSTES["perfiles"][nombre] = uuid.uuid4().hex[:12]
+            self.cambiar_perfil(nombre)
+
+    def renombrar_perfil(self):
+        viejo = AJUSTES["perfil"]
+        nombre = self.pedir_nombre("Renombrar perfil", viejo)
+        if nombre:
+            AJUSTES["perfiles"] = {(nombre if n == viejo else n): i for n, i in AJUSTES["perfiles"].items()}
+            self.guardar("perfil", nombre)
+            self.refrescar_perfil()
+
+    def eliminar_perfil(self):
+        nombre = AJUSTES["perfil"]
+        if QMessageBox.question(self, "Eliminar perfil",
+                f"Se van a borrar el perfil «{nombre}», sus cookies y sus marcadores. ¿Continuar?") != QMessageBox.Yes:
+            return
+        ident = AJUSTES["perfiles"][nombre]
+        self.cambiar_perfil("Principal")
+        del AJUSTES["perfiles"][nombre]
+        MARCADORES.pop(ident, None)
+        guardar_marcadores()
+        AJUSTES["borrar"] = AJUSTES.get("borrar", []) + [ident]  # sus archivos se borran al volver a abrir Veltik
+        self.guardar("borrar", AJUSTES["borrar"])
+        self.statusBar().showMessage(f"Perfil «{nombre}» eliminado", 4000)
+
+    def cambiar_perfil(self, nombre):
+        if nombre == AJUSTES["perfil"] or nombre not in AJUSTES["perfiles"]:
+            return
+        while self.tabs.count():
+            v = self.tabs.tabData(0)
+            self.tabs.removeTab(0)
+            self.paginas.removeWidget(v)
+            v.deleteLater()
+        self.guardar("perfil", nombre)
+        self.perfil = self.perfil_qt(id_perfil())
+        self.refrescar_perfil()
+        self.nueva(GOOGLE)
+
+    # --- Marcadores ---
+    def alternar_marcador(self):
+        v = self.vista()
+        url = v.url().toString() if v else ""
+        if not url.startswith(("http://", "https://")):
+            return
+        lista = mis_marcadores()
+        existe = next((m for m in lista if m["url"] == url), None)
+        if existe:
+            lista.remove(existe)
+            self.statusBar().showMessage("Quitado de marcadores", 3000)
+        else:
+            lista.append({"titulo": v.title() or url, "url": url})
+            self.statusBar().showMessage("Agregado a marcadores", 3000)
+        guardar_marcadores()
+        self.pintar_marcadores()
+
+    def quitar_marcador(self, m):
+        if m in mis_marcadores():
+            mis_marcadores().remove(m)
+            guardar_marcadores()
+            self.pintar_marcadores()
+
+    def pintar_marcadores(self):
+        self.marcadores.clear()
+        for m in mis_marcadores():
+            texto = m["titulo"] if len(m["titulo"]) <= 24 else m["titulo"][:23] + "…"
+            a = self.marcadores.addAction(texto.replace("&", "&&"))
+            a.setToolTip(m["url"])
+            a.triggered.connect(lambda _=False, u=m["url"]: self.vista().load(QUrl(u)))
+            boton = self.marcadores.widgetForAction(a)
+            if boton:
+                boton.setCursor(Qt.PointingHandCursor)
+                boton.setContextMenuPolicy(Qt.CustomContextMenu)
+                boton.customContextMenuRequested.connect(
+                    lambda pos, b=boton, m=m: self.menu_marcador(b, pos, m))
+        self.marcadores.setVisible(bool(mis_marcadores()) and not self.isFullScreen())
+        v = self.vista()
+        if v:
+            self.marcar_estrella(v)
+
+    def menu_marcador(self, boton, pos, m):
+        menu = QMenu(self)
+        menu.setStyleSheet(pintar(MENU))
+        menu.addAction("Abrir en pestaña nueva", lambda: self.nueva(m["url"]))
+        menu.addAction("Eliminar marcador", lambda: self.quitar_marcador(m))
+        (menu.exec if QT6 else menu.exec_)(boton.mapToGlobal(pos))
+
+    def marcar_estrella(self, v):
+        url = v.url().toString()
+        self.estrella.lleno = any(m["url"] == url for m in mis_marcadores())
+        self.estrella.setToolTip("Quitar de marcadores (⌘D)" if self.estrella.lleno else "Agregar a marcadores (⌘D)")
+        self.estrella.update()
 
     def mostrar(self):
         if not LIGERO:
@@ -472,9 +689,7 @@ class Navegador(QMainWindow):
     def ajustes(self):
         ir(self.engranaje.rotar, 0, 180)
         m = QMenu(self)
-        m.setStyleSheet(pintar(
-            "QMenu{background:#18181b;color:#eee;border:1px solid #3f3f46;padding:6px}"
-            "QMenu::item{padding:8px 28px}QMenu::item:selected{background:#E11D48;color:white}"))
+        m.setStyleSheet(pintar(MENU))
         claro = m.addAction("Modo claro")
         claro.setCheckable(True)
         claro.setChecked(AJUSTES["claro"])
@@ -592,6 +807,7 @@ class Navegador(QMainWindow):
 
     def poner_url(self, v):
         self.direccion.set_url(v.url().toString())
+        self.marcar_estrella(v)
 
     def estado_carga(self, v):
         cargando = 0 < v.avance < 100
@@ -627,7 +843,8 @@ class Navegador(QMainWindow):
         ruta, _ = QFileDialog.getSaveFileName(self, "Guardar archivo", base)
         if not ruta:
             return d.cancel()
-        fin = lambda *_: self.statusBar().showMessage("Descarga terminada", 5000)
+        self.descargas.insert(0, {"d": d, "ruta": ruta, "nombre": os.path.basename(ruta)})
+        fin = lambda *_: (self.statusBar().showMessage("Descarga terminada", 5000), self.estado_descargas())
         if QT6:
             d.setDownloadDirectory(os.path.dirname(ruta))
             d.setDownloadFileName(os.path.basename(ruta))
@@ -636,7 +853,56 @@ class Navegador(QMainWindow):
             d.setPath(ruta)
             d.finished.connect(fin)
         d.accept()
-        self.statusBar().showMessage("Descargando…")
+        self.statusBar().showMessage("Descargando…", 3000)
+        self.estado_descargas()
+        ir(self.boton_descargas.hover, 1, 0)
+
+    # --- Descargas ---
+    def estado(self, d):
+        e, tipo = d.state(), type(d)
+        if e == tipo.DownloadCompleted:
+            return "listo"
+        if e in (tipo.DownloadCancelled, tipo.DownloadInterrupted):
+            return "cancelada"
+        return "bajando"
+
+    def estado_descargas(self):
+        self.boton_descargas.punto = any(self.estado(x["d"]) == "bajando" for x in self.descargas)
+        self.boton_descargas.update()
+
+    def menu_descargas(self):
+        self.estado_descargas()
+        m = QMenu(self)
+        m.setStyleSheet(pintar(MENU))
+        if not self.descargas:
+            m.addAction("No hay descargas todavía").setEnabled(False)
+        for x in self.descargas[:15]:
+            d, estado = x["d"], self.estado(x["d"])
+            if estado == "listo":
+                texto = "✓  " + x["nombre"]
+            elif estado == "cancelada":
+                texto = "✕  " + x["nombre"] + " (cancelada)"
+            else:
+                total, hecho = d.totalBytes(), d.receivedBytes()
+                texto = "↓  " + x["nombre"] + (f" ({hecho * 100 // total}%)" if total > 0 else f" ({hecho // 1048576} MB)")
+            sub = m.addMenu(texto)
+            sub.setStyleSheet(pintar(MENU))
+            existe = os.path.exists(x["ruta"])
+            if estado == "listo" and existe:
+                sub.addAction("Abrir", lambda r=x["ruta"]: subprocess.Popen(["open", r]))
+            if existe:
+                sub.addAction("Mostrar en Finder", lambda r=x["ruta"]: subprocess.Popen(["open", "-R", r]))
+            if estado == "bajando":
+                sub.addAction("Cancelar descarga", lambda d=d: (d.cancel(), self.estado_descargas()))
+            if estado != "bajando":
+                sub.addAction("Quitar de la lista", lambda x=x: self.descargas.remove(x))
+        m.addSeparator()
+        m.addAction("Abrir carpeta Descargas",
+                    lambda: subprocess.Popen(["open", os.path.join(os.path.expanduser("~"), "Downloads")]))
+        if any(self.estado(x["d"]) != "bajando" for x in self.descargas):
+            m.addAction("Limpiar terminadas", lambda: setattr(self, "descargas",
+                        [x for x in self.descargas if self.estado(x["d"]) == "bajando"]))
+        (m.exec if QT6 else m.exec_)(self.boton_descargas.mapToGlobal(self.boton_descargas.rect().bottomLeft()))
 
     def pantalla_completa(self, pedido):
         pedido.accept()
@@ -644,6 +910,7 @@ class Navegador(QMainWindow):
         self.barra.setVisible(not si)
         self.arriba.setVisible(not si)
         self.progreso.setVisible(not si)
+        self.marcadores.setVisible(not si and bool(mis_marcadores()))
         self.showFullScreen() if si else self.showNormal()
 
 def principal():
@@ -659,6 +926,16 @@ def principal():
         pass
     if AJUSTES["buscador"] not in BUSCADORES:
         AJUSTES["buscador"] = "Google"
+    if not isinstance(AJUSTES.get("perfiles"), dict):
+        AJUSTES["perfiles"] = {}
+    AJUSTES["perfiles"].setdefault("Principal", "principal")
+    if AJUSTES.get("perfil") not in AJUSTES["perfiles"]:
+        AJUSTES["perfil"] = "Principal"
+    for ident in AJUSTES.get("borrar") or []:
+        if ident != "principal" and ident not in AJUSTES["perfiles"].values():
+            shutil.rmtree(os.path.join(DATOS, "perfiles", ident), ignore_errors=True)
+    AJUSTES["borrar"] = []
+    cargar_marcadores()
     app.setStyleSheet(pintar(ESTILO))
     aqui = os.path.dirname(sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__))
     for carpeta in (getattr(sys, "_MEIPASS", aqui), aqui):

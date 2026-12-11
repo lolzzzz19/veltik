@@ -21,7 +21,7 @@ else fallo "macOS $OSV es demasiado viejo (se necesita 10.13 o más)."; fi
 if [ "$QT" = "2" ]; then
   PAQUETE="PySide2==5.15.2.1"; MINIMO="10.13"; ETIQUETA="antiguo"
 else
-  PAQUETE="PySide6==6.5.3"; MINIMO="11.0"; ETIQUETA="moderno"
+  PAQUETE="PySide6"; MINIMO="11.0"; ETIQUETA="moderno"
 fi
 echo "macOS $OSV -> motor Qt$QT (corre en macOS $MINIMO o más)"
 
