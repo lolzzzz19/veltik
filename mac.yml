@@ -1,0 +1,23 @@
+name: Crear DMG de Veltik
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  dmg:
+    runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        qt: ["2", "6"]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Armar el DMG
+        env:
+          QT: ${{ matrix.qt }}
+          SIN_INSTALAR: "1"
+        run: bash CREAR_DMG.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Veltik-DMG-qt${{ matrix.qt }}
+          path: dist/*.dmg

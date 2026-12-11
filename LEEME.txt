@@ -1,0 +1,25 @@
+VELTIK PARA MAC INTEL
+=====================
+
+Doble clic en HACER_DMG.terminal y esperar. (Alternativa: ver pasos abajo.)
+
+1. Copiá esta carpeta a la Mac.
+2. Abrí Terminal, escribí "bash " (con espacio), arrastrá CREAR_DMG.sh a la ventana y apretá Enter.
+3. Cuando termina te deja el .dmg en la carpeta dist/, instala Veltik en ~/Applications
+   y crea el acceso directo "Veltik" en el Escritorio.
+
+Qué .dmg sale según la Mac donde lo armes:
+- macOS 10.13 a 10.15 (Core 2 Duo)  -> Veltik-1.5.0-mac-antiguo.dmg  (Qt5, corre en 10.13 o más, incluso en Macs nuevas)
+- macOS 11 o más                    -> Veltik-1.5.0-mac-moderno.dmg  (Qt6, motor de navegación más nuevo, solo macOS 11+)
+- Forzar el antiguo en una Mac nueva: QT=2 bash CREAR_DMG.sh
+- No instalar al terminar:            SIN_INSTALAR=1 bash CREAR_DMG.sh
+
+En otra Mac: abrir el .dmg y doble clic en "Instalar Veltik.command" (copia la app y crea el acceso directo),
+o arrastrar Veltik a Applications. La primera vez: clic derecho > Abrir (la app no está firmada por Apple).
+
+Modo ligero: se activa solo en equipos de 2 núcleos o menos (menos procesos, sin scroll animado, intro corta).
+Forzar: VELTIK_LIGERO=1 (o 0). Si la pantalla se ve negra: VELTIK_SIN_GPU=1.
+
+ARMARLO EN LA NUBE (sin Terminal)
+- Subir estos archivos a un repositorio de GitHub y correr "Crear DMG de Veltik" en la pestaña Actions.
+- Se bajan dos .dmg: qt2 (Core 2 Duo, macOS 10.13+) y qt6 (Macs con macOS 11+).
